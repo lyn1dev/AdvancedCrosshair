@@ -3,7 +3,8 @@
   "package": "advancedcrosshair.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "InGameHudMixin"
+    "InGameHudMixin",
+    "DebugScreenEntryListMixin"
   ],
   "injectors": {
     "defaultRequire": 1
