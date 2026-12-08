@@ -1,8 +1,17 @@
-# Publishes a GitHub Release whenever a version tag (v*) is pushed.
+# Releases every Minecraft band at once when a version tag (v*) is pushed on
+# mc/26.2, the default branch that carries this workflow:
 #
-# The release is created from the same Gradle build CI runs, so a release can
-# never contain a jar that did not compile on a clean runner. Re-running the
-# workflow for an existing tag updates the assets instead of failing.
+#   1. builds the current head of each mc/* branch with its own JDK,
+#   2. attaches all the jars to one GitHub Release, and
+#   3. publishes each jar to Modrinth as its own version.
+#
+# Bump mod_version on every branch before tagging. A branch whose mod_version
+# does not match the tag fails its build, and nothing is published unless every
+# band builds. Re-running for the same tag replaces the GitHub assets and skips
+# Modrinth versions that are already up, so a partly failed run can be retried.
+#
+# Modrinth needs the MODRINTH_TOKEN secret (a Modrinth personal access token
+# with "Create versions"). Without it the Modrinth step is skipped with a warning.
 
 name: release
 
@@ -13,97 +22,207 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to publish (e.g. v1.3.1)'
+        description: 'Tag to release (e.g. v1.4.0)'
         required: true
+      dry-run:
+        description: 'Build and check every band, but publish nothing'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
-jobs:
-  release:
-    runs-on: ubuntu-22.04
-    steps:
-      # On a tag push the tag is github.ref_name; on a manual run it comes from
-      # the input, because GITHUB_REF_NAME would otherwise be the branch.
-      - name: resolve tag
-        id: tag
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          tag="${INPUT_TAG:-$REF_NAME}"
-          echo "name=${tag}" >> "$GITHUB_OUTPUT"
-          echo "Publishing ${tag}"
+env:
+  # A manual run names the tag; on a tag push it is the ref itself.
+  TAG_NAME: ${{ inputs.tag || github.ref_name }}
 
-      - name: checkout repository
+jobs:
+  build:
+    name: build ${{ matrix.band }}
+    runs-on: ubuntu-22.04
+    strategy:
+      # Publishing needs every band, so one failure ends the run early.
+      fail-fast: true
+      matrix:
+        include:
+          - branch: mc/1.21.4-1.21.5
+            band: mc1.21.4-1.21.5
+            java: 21
+            game-versions: '["1.21.4", "1.21.5"]'
+          - branch: mc/1.21.6-1.21.8
+            band: mc1.21.6-1.21.8
+            java: 21
+            game-versions: '["1.21.6", "1.21.7", "1.21.8"]'
+          - branch: mc/1.21.9-1.21.11
+            band: mc1.21.9-1.21.11
+            java: 21
+            game-versions: '["1.21.9", "1.21.10", "1.21.11"]'
+          - branch: mc/26.1
+            band: mc26.1-26.1.2
+            java: 25
+            game-versions: '["26.1", "26.1.1", "26.1.2"]'
+          - branch: mc/26.2
+            band: mc26.2
+            java: 25
+            game-versions: '["26.2"]'
+          - branch: mc/26.3
+            band: mc26.3
+            java: 25
+            game-versions: '["26.3"]'
+    steps:
+      - name: checkout ${{ matrix.branch }}
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ steps.tag.outputs.name }}
-          fetch-depth: 0 # --generate-notes needs the previous tags
+          ref: ${{ matrix.branch }}
 
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
 
-      - name: setup jdk 25
+      - name: setup jdk ${{ matrix.java }}
         uses: actions/setup-java@v6
         with:
-          java-version: '25'
+          java-version: ${{ matrix.java }}
           distribution: 'microsoft'
 
       - name: setup gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: make gradle wrapper executable
-        run: chmod +x ./gradlew
-
-      - name: build
-        run: ./gradlew build --stacktrace
-
-      - name: read mod version
+      - name: check tag matches mod version
         id: version
+        env:
+          BRANCH: ${{ matrix.branch }}
         run: |
           version=$(grep -E '^mod_version=' gradle.properties | cut -d'=' -f2- | tr -d '\r')
-          echo "mod_version=${version}" >> "$GITHUB_OUTPUT"
+          if [ "$TAG_NAME" != "v$version" ]; then
+            echo "::error::$BRANCH has mod_version $version but the tag is $TAG_NAME. Bump every branch before tagging."
+            exit 1
+          fi
+          echo "mod_version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building $version from $BRANCH at $(git rev-parse --short HEAD)"
 
-      # The mod_version is the source of truth in the jar; the tag is only the
-      # label. A mismatch is usually a forgotten bump, so surface it loudly but
-      # do not block an otherwise valid release.
-      - name: check tag matches mod version
+      - name: build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew build --stacktrace
+
+      # Name the jar after its band, as earlier releases did, and keep its game
+      # versions next to it for the Modrinth job.
+      - name: collect jar
         env:
-          TAG_NAME: ${{ steps.tag.outputs.name }}
           MOD_VERSION: ${{ steps.version.outputs.mod_version }}
+          BAND: ${{ matrix.band }}
+          GAME_VERSIONS: ${{ matrix.game-versions }}
         run: |
-          tag="${TAG_NAME#v}"
-          case "$tag" in
-            "$MOD_VERSION"|"$MOD_VERSION"-*)
-              echo "Tag $TAG_NAME matches mod_version $MOD_VERSION." ;;
-            *)
-              echo "::warning::Tag $TAG_NAME does not match mod_version $MOD_VERSION in gradle.properties." ;;
-          esac
+          jars=$(find build/libs -maxdepth 1 -name '*.jar' ! -name '*-dev.jar' ! -name '*-sources.jar')
+          [ "$(echo "$jars" | grep -c .)" = 1 ] || { echo "::error::Expected one mod jar, found: $jars"; exit 1; }
+          mkdir dist
+          name="advancedcrosshair-${MOD_VERSION}-${BAND}"
+          cp "$jars" "dist/$name.jar"
+          echo "$GAME_VERSIONS" > "dist/$name.game-versions.json"
+          ls -l dist
 
-      # Ship the remapped mod jar only, matching the existing release convention
-      # (sources and the -dev jar are build by-products, not player downloads).
-      - name: collect release assets
-        run: |
-          mkdir -p release-assets
-          find build/libs -maxdepth 1 -name '*.jar' ! -name '*-dev.jar' ! -name '*-sources.jar' -exec cp {} release-assets/ \;
-          test -n "$(ls -A release-assets)" || { echo "::error::No release jar found in build/libs"; exit 1; }
-          ls -l release-assets
+      - name: upload jar
+        uses: actions/upload-artifact@v7
+        with:
+          name: jar-${{ matrix.band }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  github-release:
+    needs: build
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: download jars
+        uses: actions/download-artifact@v8
+        with:
+          pattern: jar-*
+          merge-multiple: true
+          path: dist
 
       - name: publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ steps.tag.outputs.name }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            echo "Release $TAG_NAME already exists; uploading assets."
-            gh release upload "$TAG_NAME" release-assets/*.jar --clobber
+            echo "Release $TAG_NAME already exists; replacing its jars."
+            gh release upload "$TAG_NAME" dist/*.jar --clobber
           else
-            gh release create "$TAG_NAME" release-assets/*.jar \
-              --title "$TAG_NAME" \
-              --generate-notes
+            gh release create "$TAG_NAME" dist/*.jar --title "$TAG_NAME" --generate-notes --verify-tag
           fi
+
+  modrinth:
+    needs: github-release
+    runs-on: ubuntu-22.04
+    env:
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+      PROJECT_ID: QWcIoSri # modrinth.com/mod/adv-crosshair
+      YACL_ID: 1eAoo2KR    # YetAnotherConfigLib, required at runtime
+      USER_AGENT: lyn1dev/AdvancedCrosshair release workflow (github.com/lyn1dev/AdvancedCrosshair)
+    steps:
+      - name: check token
+        id: token
+        run: |
+          if [ -z "$MODRINTH_TOKEN" ]; then
+            echo "::warning::MODRINTH_TOKEN is not set, so nothing was published to Modrinth."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: download jars
+        if: steps.token.outputs.present == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: jar-*
+          merge-multiple: true
+          path: dist
+
+      # The GitHub Release notes double as the Modrinth changelog.
+      - name: read changelog
+        if: steps.token.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release view "$TAG_NAME" --json body --jq .body > changelog.md
+
+      # One Modrinth version per band, oldest first so the newest Minecraft
+      # version ends up at the top of the list.
+      - name: publish to Modrinth
+        if: steps.token.outputs.present == 'true'
+        run: |
+          version="${TAG_NAME#v}"
+          existing=$(curl -sSf -A "$USER_AGENT" "https://api.modrinth.com/v2/project/$PROJECT_ID/version" \
+            | jq -r '.[].files[].filename')
+          for jar in dist/*.jar; do
+            file=$(basename "$jar")
+            if grep -qxF "$file" <<< "$existing"; then
+              echo "$file is already on Modrinth; skipping."
+              continue
+            fi
+            jq -n \
+              --arg name "Crosshair Indicator ➕ $version" \
+              --arg version "$version" \
+              --rawfile changelog changelog.md \
+              --argjson games "$(cat "${jar%.jar}.game-versions.json")" \
+              --arg project "$PROJECT_ID" \
+              --arg yacl "$YACL_ID" \
+              '{name: $name, version_number: $version, changelog: $changelog,
+                game_versions: $games, version_type: "release", loaders: ["fabric"],
+                featured: false, project_id: $project,
+                dependencies: [{project_id: $yacl, dependency_type: "required"}],
+                file_parts: ["file"], primary_file: "file"}' > data.json
+            curl -sS --fail-with-body -A "$USER_AGENT" -H "Authorization: $MODRINTH_TOKEN" \
+              -F "data=<data.json;type=application/json" \
+              -F "file=@$jar;type=application/java-archive" \
+              https://api.modrinth.com/v2/version \
+              | jq -r '"Published \(.name) for \(.game_versions | join(", ")): https://modrinth.com/mod/adv-crosshair/version/\(.id)"'
+          done
