@@ -49,6 +49,58 @@ public final class ConfigScreen {
                                 .build())
 
                         .group(OptionGroup.createBuilder()
+                                .name(Text.literal("Visibility"))
+                                .option(Option.<Boolean>createBuilder()
+                                        .name(Text.literal("Hide crosshair"))
+                                        .description(OptionDescription.of(Text.literal(
+                                                "Never draws the crosshair. The attack indicator still shows; set its "
+                                                        + "opacity to 0% or turn it off in vanilla's settings to hide it too.")))
+                                        .binding(false,
+                                                () -> config.hideCrosshair,
+                                                value -> config.hideCrosshair = value)
+                                        .controller(opt -> BooleanControllerBuilder.create(opt)
+                                                .coloured(true)
+                                                .onOffFormatter())
+                                        .build())
+                                .option(Option.<Boolean>createBuilder()
+                                        .name(Text.literal("Hide in containers"))
+                                        .description(OptionDescription.of(Text.literal(
+                                                "Hides the crosshair while an inventory, chest or other container is open. "
+                                                        + "Handy for containers with see-through backgrounds.")))
+                                        .binding(false,
+                                                () -> config.hideInContainers,
+                                                value -> config.hideInContainers = value)
+                                        .controller(opt -> BooleanControllerBuilder.create(opt)
+                                                .coloured(true)
+                                                .onOffFormatter())
+                                        .build())
+                                .option(Option.<Boolean>createBuilder()
+                                        .name(Text.literal("Show in third person"))
+                                        .description(OptionDescription.of(Text.literal(
+                                                "Vanilla hides the crosshair in third person. On, it stays in the middle "
+                                                        + "of the screen.")))
+                                        .binding(false,
+                                                () -> config.showInThirdPerson,
+                                                value -> config.showInThirdPerson = value)
+                                        .controller(opt -> BooleanControllerBuilder.create(opt)
+                                                .coloured(true)
+                                                .onOffFormatter())
+                                        .build())
+                                .option(Option.<Boolean>createBuilder()
+                                        .name(Text.literal("Always show in spectator"))
+                                        .description(OptionDescription.of(Text.literal(
+                                                "In spectator mode vanilla only shows the crosshair while you are aimed "
+                                                        + "at something you can use. On, it always shows.")))
+                                        .binding(false,
+                                                () -> config.alwaysShowInSpectator,
+                                                value -> config.alwaysShowInSpectator = value)
+                                        .controller(opt -> BooleanControllerBuilder.create(opt)
+                                                .coloured(true)
+                                                .onOffFormatter())
+                                        .build())
+                                .build())
+
+                        .group(OptionGroup.createBuilder()
                                 .name(Text.literal("Idle crosshair"))
                                 .description(OptionDescription.of(Text.literal(
                                         "Shown when you are not aimed at anything you could hit.")))
@@ -139,6 +191,52 @@ public final class ConfigScreen {
                                                 .step(0.05F)
                                                 .formatValue(value -> Text.literal(Math.round(value * 100.0F) + "%")))
                                         .build())
+                                .option(Option.<Float>createBuilder()
+                                        .name(Text.literal("Crosshair opacity"))
+                                        .description(OptionDescription.of(Text.literal(
+                                                "How see-through the crosshair is, hit colours included. With "
+                                                        + "blending on, lower values make the inverted crosshair fainter. "
+                                                        + "0% hides it.")))
+                                        .binding(AdvancedCrosshairConfig.DEFAULT_OPACITY,
+                                                () -> config.crosshairOpacity,
+                                                value -> config.crosshairOpacity = value)
+                                        .controller(opt -> FloatSliderControllerBuilder.create(opt)
+                                                .range(0.0F, 1.0F)
+                                                .step(0.05F)
+                                                .formatValue(value -> Text.literal(Math.round(value * 100.0F) + "%")))
+                                        .build())
+                                .build())
+
+                        .group(OptionGroup.createBuilder()
+                                .name(Text.literal("Attack indicator"))
+                                .option(Option.<Boolean>createBuilder()
+                                        .name(Text.literal("Blend with background"))
+                                        .description(OptionDescription.of(Text.literal(
+                                                "On, the attack indicator inverts whatever is behind it, like vanilla. "
+                                                        + "Off, it is drawn solid white.")))
+                                        .binding(true,
+                                                () -> config.indicatorBlendWithBackground,
+                                                value -> config.indicatorBlendWithBackground = value)
+                                        .controller(opt -> BooleanControllerBuilder.create(opt)
+                                                .coloured(true)
+                                                .onOffFormatter())
+                                        .build())
+                                .option(Option.<Float>createBuilder()
+                                        .name(Text.literal("Attack indicator opacity"))
+                                        .description(OptionDescription.of(Text.literal(
+                                                "How see-through the attack indicator is. 0% hides it.")))
+                                        .binding(AdvancedCrosshairConfig.DEFAULT_OPACITY,
+                                                () -> config.indicatorOpacity,
+                                                value -> config.indicatorOpacity = value)
+                                        .controller(opt -> FloatSliderControllerBuilder.create(opt)
+                                                .range(0.0F, 1.0F)
+                                                .step(0.05F)
+                                                .formatValue(value -> Text.literal(Math.round(value * 100.0F) + "%")))
+                                        .build())
+                                .build())
+
+                        .group(OptionGroup.createBuilder()
+                                .name(Text.literal("Debug crosshair"))
                                 .option(Option.<Boolean>createBuilder()
                                         .name(Text.literal("Crosshair with F3 open"))
                                         .description(OptionDescription.of(Text.literal(
@@ -147,6 +245,18 @@ public final class ConfigScreen {
                                         .binding(false,
                                                 () -> config.showWithDebugHud,
                                                 value -> config.showWithDebugHud = value)
+                                        .controller(opt -> BooleanControllerBuilder.create(opt)
+                                                .coloured(true)
+                                                .onOffFormatter())
+                                        .build())
+                                .option(Option.<Boolean>createBuilder()
+                                        .name(Text.literal("Always use debug crosshair"))
+                                        .description(OptionDescription.of(Text.literal(
+                                                "Shows the debug screen's three-dimensional crosshair even with "
+                                                        + "F3 closed. Servers that enforce reduced debug info still hide it.")))
+                                        .binding(false,
+                                                () -> config.alwaysUseDebugCrosshair,
+                                                value -> config.alwaysUseDebugCrosshair = value)
                                         .controller(opt -> BooleanControllerBuilder.create(opt)
                                                 .coloured(true)
                                                 .onOffFormatter())

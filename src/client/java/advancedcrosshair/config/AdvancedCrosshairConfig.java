@@ -34,6 +34,7 @@ public final class AdvancedCrosshairConfig {
     public static final float MIN_SCALE = 0.5F;
     public static final float MAX_SCALE = 5.0F;
     public static final float DEFAULT_SCALE = 1.0F;
+    public static final float DEFAULT_OPACITY = 1.0F;
 
     private static final String FILE_NAME = "advancedcrosshair.json";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -61,6 +62,29 @@ public final class AdvancedCrosshairConfig {
 
     /** When true the normal crosshair is drawn even while the F3 debug screen is open. */
     public boolean showWithDebugHud = false;
+
+    /** Draw the debug screen's three-dimensional crosshair even with F3 closed. */
+    public boolean alwaysUseDebugCrosshair = false;
+
+    /** Never draw the crosshair itself. The attack indicator is unaffected. */
+    public boolean hideCrosshair = false;
+    /** Hide the crosshair while an inventory, chest or other container screen is open. */
+    public boolean hideInContainers = false;
+    /** Draw the crosshair in third person too, where vanilla hides it. */
+    public boolean showInThirdPerson = false;
+    /** Always draw the crosshair in spectator mode, not only when aimed at something usable. */
+    public boolean alwaysShowInSpectator = false;
+
+    /** 1.0 is fully opaque. Always clamped to [0, 1]. */
+    public float crosshairOpacity = DEFAULT_OPACITY;
+
+    /**
+     * When true the attack indicator is drawn the vanilla way, inverting whatever
+     * is behind it. When false it is drawn solid white.
+     */
+    public boolean indicatorBlendWithBackground = true;
+    /** 1.0 is fully opaque. Always clamped to [0, 1]. */
+    public float indicatorOpacity = DEFAULT_OPACITY;
 
     private AdvancedCrosshairConfig() {
     }
@@ -98,6 +122,22 @@ public final class AdvancedCrosshairConfig {
         config.modEnabled = bool(root, "modEnabled", config.modEnabled);
         config.crosshairScale = clampScale(number(root, "crosshairScale", config.crosshairScale));
         config.showWithDebugHud = bool(root, "showCrosshairWithDebugHud", config.showWithDebugHud);
+        config.alwaysUseDebugCrosshair = bool(root, "alwaysUseDebugCrosshair", config.alwaysUseDebugCrosshair);
+        config.crosshairOpacity = clampOpacity(number(root, "crosshairOpacity", config.crosshairOpacity));
+
+        JsonObject visibility = object(root, "visibility");
+        if (visibility != null) {
+            config.hideCrosshair = bool(visibility, "hideCrosshair", config.hideCrosshair);
+            config.hideInContainers = bool(visibility, "hideInContainers", config.hideInContainers);
+            config.showInThirdPerson = bool(visibility, "showInThirdPerson", config.showInThirdPerson);
+            config.alwaysShowInSpectator = bool(visibility, "alwaysShowInSpectator", config.alwaysShowInSpectator);
+        }
+
+        JsonObject indicator = object(root, "attackIndicator");
+        if (indicator != null) {
+            config.indicatorBlendWithBackground = bool(indicator, "blendWithBackground", config.indicatorBlendWithBackground);
+            config.indicatorOpacity = clampOpacity(number(indicator, "opacity", config.indicatorOpacity));
+        }
 
         JsonObject normal = object(root, "normalHit");
         if (normal != null) {
@@ -122,6 +162,8 @@ public final class AdvancedCrosshairConfig {
 
     public void save() {
         crosshairScale = clampScale(crosshairScale);
+        crosshairOpacity = clampOpacity(crosshairOpacity);
+        indicatorOpacity = clampOpacity(indicatorOpacity);
 
         JsonObject root = new JsonObject();
         root.addProperty("modEnabled", modEnabled);
@@ -143,6 +185,20 @@ public final class AdvancedCrosshairConfig {
 
         root.addProperty("crosshairScale", crosshairScale);
         root.addProperty("showCrosshairWithDebugHud", showWithDebugHud);
+        root.addProperty("alwaysUseDebugCrosshair", alwaysUseDebugCrosshair);
+        root.addProperty("crosshairOpacity", crosshairOpacity);
+
+        JsonObject visibility = new JsonObject();
+        visibility.addProperty("hideCrosshair", hideCrosshair);
+        visibility.addProperty("hideInContainers", hideInContainers);
+        visibility.addProperty("showInThirdPerson", showInThirdPerson);
+        visibility.addProperty("alwaysShowInSpectator", alwaysShowInSpectator);
+        root.add("visibility", visibility);
+
+        JsonObject indicator = new JsonObject();
+        indicator.addProperty("blendWithBackground", indicatorBlendWithBackground);
+        indicator.addProperty("opacity", indicatorOpacity);
+        root.add("attackIndicator", indicator);
 
         try {
             Path file = path();
@@ -163,6 +219,14 @@ public final class AdvancedCrosshairConfig {
         idleColor = DEFAULT_IDLE_COLOR;
         crosshairScale = DEFAULT_SCALE;
         showWithDebugHud = false;
+        alwaysUseDebugCrosshair = false;
+        hideCrosshair = false;
+        hideInContainers = false;
+        showInThirdPerson = false;
+        alwaysShowInSpectator = false;
+        crosshairOpacity = DEFAULT_OPACITY;
+        indicatorBlendWithBackground = true;
+        indicatorOpacity = DEFAULT_OPACITY;
     }
 
     public static float clampScale(float value) {
@@ -170,6 +234,13 @@ public final class AdvancedCrosshairConfig {
             return DEFAULT_SCALE;
         }
         return Math.max(MIN_SCALE, Math.min(MAX_SCALE, value));
+    }
+
+    public static float clampOpacity(float value) {
+        if (Float.isNaN(value)) {
+            return DEFAULT_OPACITY;
+        }
+        return Math.max(0.0F, Math.min(1.0F, value));
     }
 
     /** Formats as {@code #AARRGGBB}, the same form the config screen accepts back. */

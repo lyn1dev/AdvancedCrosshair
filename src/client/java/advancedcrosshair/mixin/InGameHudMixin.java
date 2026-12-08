@@ -7,15 +7,22 @@ import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.hud.InGameHud;
 import net.minecraft.client.gui.hud.debug.DebugHudProfile;
+import net.minecraft.client.gui.screen.ingame.HandledScreen;
+import net.minecraft.client.option.Perspective;
+import net.minecraft.client.render.RenderTickCounter;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.EntityHitResult;
+import net.minecraft.util.hit.HitResult;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(InGameHud.class)
 public class InGameHudMixin {
@@ -25,6 +32,7 @@ public class InGameHudMixin {
     /** Sprite the vanilla HUD uses for the crosshair; packs restyle it but cannot rename it. */
     @Unique private static final String CROSSHAIR_SPRITE_PATH = "hud/crosshair";
     @Unique private static final String ATTACK_INDICATOR_PREFIX = "hud/crosshair_attack_indicator";
+    @Unique private static final int WHITE = 0xFFFFFFFF;
 
     /**
      * How far down the attack indicator has to move to clear a scaled-up
@@ -34,6 +42,50 @@ public class InGameHudMixin {
     @Unique private int advancedcrosshair$indicatorOffset;
 
     @Shadow private MinecraftClient client;
+
+    /** Skips the whole crosshair pass, attack indicator included, behind a container screen. */
+    @Inject(
+        method = "renderCrosshair(Lnet/minecraft/client/gui/DrawContext;Lnet/minecraft/client/render/RenderTickCounter;)V",
+        at = @At("HEAD"),
+        cancellable = true
+    )
+    private void advancedcrosshair$hideInContainers(DrawContext context, RenderTickCounter tickCounter,
+                                                    CallbackInfo ci) {
+        AdvancedCrosshairConfig config = AdvancedCrosshairConfig.get();
+        if (config.modEnabled && config.hideInContainers
+                && client.currentScreen instanceof HandledScreen<?>) {
+            ci.cancel();
+        }
+    }
+
+    /** Vanilla returns early unless the camera is first person. */
+    @Redirect(
+        method = "renderCrosshair(Lnet/minecraft/client/gui/DrawContext;Lnet/minecraft/client/render/RenderTickCounter;)V",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraft/client/option/Perspective;isFirstPerson()Z"
+        )
+    )
+    private boolean advancedcrosshair$isFirstPerson(Perspective perspective) {
+        if (perspective.isFirstPerson()) {
+            return true;
+        }
+        AdvancedCrosshairConfig config = AdvancedCrosshairConfig.get();
+        return config.modEnabled && config.showInThirdPerson;
+    }
+
+    /** In spectator mode vanilla only draws the crosshair over things you can open or use. */
+    @Inject(
+        method = "shouldRenderSpectatorCrosshair(Lnet/minecraft/util/hit/HitResult;)Z",
+        at = @At("HEAD"),
+        cancellable = true
+    )
+    private void advancedcrosshair$alwaysShowInSpectator(HitResult hitResult, CallbackInfoReturnable<Boolean> cir) {
+        AdvancedCrosshairConfig config = AdvancedCrosshairConfig.get();
+        if (config.modEnabled && config.alwaysShowInSpectator) {
+            cir.setReturnValue(true);
+        }
+    }
 
     /**
      * Vanilla draws the crosshair with the sprite it resolved from the GUI atlas,
@@ -65,6 +117,12 @@ public class InGameHudMixin {
         String path = sprite.getPath();
 
         if (CROSSHAIR_SPRITE_PATH.equals(path)) {
+            float opacity = config.hideCrosshair ? 0.0F : config.crosshairOpacity;
+            if (opacity <= 0.0F) {
+                // Nothing drawn, so there is nothing for the attack indicator to clear.
+                advancedcrosshair$indicatorOffset = 0;
+                return;
+            }
             int scaledWidth = Math.max(1, Math.round(width * config.crosshairScale));
             int scaledHeight = Math.max(1, Math.round(height * config.crosshairScale));
             // Half the growth is how much further the crosshair now reaches below centre.
@@ -80,18 +138,24 @@ public class InGameHudMixin {
                 tint = config.idleColor;
             }
             if (tint == NO_TINT) {
-                context.drawGuiTexture(pipeline, sprite, drawX, drawY, scaledWidth, scaledHeight);
+                context.drawGuiTexture(pipeline, sprite, drawX, drawY, scaledWidth, scaledHeight,
+                        advancedcrosshair$grey(opacity));
             } else {
                 // The vanilla crosshair pipeline blends by inverting against the
                 // backdrop, which would swallow the tint, so draw the same sprite
                 // through the plain GUI pipeline instead.
-                context.drawGuiTexture(RenderPipelines.GUI_TEXTURED, sprite, drawX, drawY, scaledWidth, scaledHeight, tint);
+                context.drawGuiTexture(RenderPipelines.GUI_TEXTURED, sprite, drawX, drawY, scaledWidth, scaledHeight,
+                        advancedcrosshair$fade(tint, opacity));
             }
             return;
         }
 
         if (path.startsWith(ATTACK_INDICATOR_PREFIX)) {
-            context.drawGuiTexture(pipeline, sprite, x, y + advancedcrosshair$indicatorOffset, width, height);
+            if (config.indicatorOpacity > 0.0F) {
+                context.drawGuiTexture(advancedcrosshair$indicatorPipeline(config, pipeline), sprite,
+                        x, y + advancedcrosshair$indicatorOffset, width, height,
+                        advancedcrosshair$indicatorColor(config));
+            }
             return;
         }
 
@@ -110,10 +174,48 @@ public class InGameHudMixin {
                                                     Identifier sprite, int textureWidth, int textureHeight,
                                                     int u, int v, int x, int y, int width, int height) {
         AdvancedCrosshairConfig config = AdvancedCrosshairConfig.get();
-        int offset = config.modEnabled && sprite.getPath().startsWith(ATTACK_INDICATOR_PREFIX)
-                ? advancedcrosshair$indicatorOffset
-                : 0;
-        context.drawGuiTexture(pipeline, sprite, textureWidth, textureHeight, u, v, x, y + offset, width, height);
+        if (!config.modEnabled || !sprite.getPath().startsWith(ATTACK_INDICATOR_PREFIX)) {
+            context.drawGuiTexture(pipeline, sprite, textureWidth, textureHeight, u, v, x, y, width, height);
+            return;
+        }
+        if (config.indicatorOpacity > 0.0F) {
+            context.drawGuiTexture(advancedcrosshair$indicatorPipeline(config, pipeline), sprite,
+                    textureWidth, textureHeight, u, v, x, y + advancedcrosshair$indicatorOffset, width, height,
+                    advancedcrosshair$indicatorColor(config));
+        }
+    }
+
+    /** Vanilla's inverting pipeline, or the plain one when the indicator should not blend. */
+    @Unique
+    private static RenderPipeline advancedcrosshair$indicatorPipeline(AdvancedCrosshairConfig config,
+                                                                      RenderPipeline vanilla) {
+        return config.indicatorBlendWithBackground ? vanilla : RenderPipelines.GUI_TEXTURED;
+    }
+
+    @Unique
+    private static int advancedcrosshair$indicatorColor(AdvancedCrosshairConfig config) {
+        return config.indicatorBlendWithBackground
+                ? advancedcrosshair$grey(config.indicatorOpacity)
+                : advancedcrosshair$fade(WHITE, config.indicatorOpacity);
+    }
+
+    /**
+     * Opacity for a sprite drawn through the inverting pipeline, which ignores
+     * alpha. A grey vertex colour inverts the backdrop only part of the way,
+     * which reads as a fainter crosshair. Full opacity is plain white, the
+     * colour vanilla's own draw uses.
+     */
+    @Unique
+    private static int advancedcrosshair$grey(float opacity) {
+        int level = Math.round(Math.max(0.0F, Math.min(1.0F, opacity)) * 255.0F);
+        return 0xFF000000 | level << 16 | level << 8 | level;
+    }
+
+    /** Scales a colour's own alpha by the opacity, for sprites drawn without blending. */
+    @Unique
+    private static int advancedcrosshair$fade(int argb, float opacity) {
+        int alpha = Math.round((argb >>> 24) * Math.max(0.0F, Math.min(1.0F, opacity)));
+        return alpha << 24 | argb & 0x00FFFFFF;
     }
 
     /**
