@@ -74,6 +74,11 @@ public class InGameHudMixin {
             int drawY = y + height / 2 - scaledHeight / 2;
 
             int tint = advancedcrosshair$tint(config);
+            if (tint == NO_TINT && !config.blendWithBackground) {
+                // Giving the idle crosshair a colour sends it down the tinted path,
+                // which skips vanilla's invert-against-the-backdrop blend.
+                tint = config.idleColor;
+            }
             if (tint == NO_TINT) {
                 graphics.blitSprite(pipeline, sprite, drawX, drawY, scaledWidth, scaledHeight);
             } else {

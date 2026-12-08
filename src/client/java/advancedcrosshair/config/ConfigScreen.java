@@ -49,6 +49,33 @@ public final class ConfigScreen {
                                 .build())
 
                         .group(OptionGroup.createBuilder()
+                                .name(Component.literal("Idle crosshair"))
+                                .description(OptionDescription.of(Component.literal(
+                                        "Shown when you are not aimed at anything you could hit.")))
+                                .option(Option.<Boolean>createBuilder()
+                                        .name(Component.literal("Blend with background"))
+                                        .description(OptionDescription.of(Component.literal(
+                                                "On, the crosshair inverts whatever is behind it, like vanilla, so it "
+                                                        + "shifts through shades of grey. Off, it is drawn solid in the idle colour.")))
+                                        .binding(true,
+                                                () -> config.blendWithBackground,
+                                                value -> config.blendWithBackground = value)
+                                        .controller(opt -> BooleanControllerBuilder.create(opt)
+                                                .coloured(true)
+                                                .onOffFormatter())
+                                        .build())
+                                .option(Option.<Color>createBuilder()
+                                        .name(Component.literal("Idle colour"))
+                                        .description(OptionDescription.of(Component.literal(
+                                                "Used when blending is off. White keeps a resource pack's crosshair in its own colours.")))
+                                        .binding(new Color(AdvancedCrosshairConfig.DEFAULT_IDLE_COLOR, true),
+                                                () -> new Color(config.idleColor, true),
+                                                value -> config.idleColor = value.getRGB())
+                                        .controller(opt -> ColorControllerBuilder.create(opt).allowAlpha(true))
+                                        .build())
+                                .build())
+
+                        .group(OptionGroup.createBuilder()
                                 .name(Component.literal("Normal hit"))
                                 .description(OptionDescription.of(Component.literal(
                                         "Shown whenever you are aimed at a living entity you could hit.")))
