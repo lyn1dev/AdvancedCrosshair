@@ -29,6 +29,7 @@ public final class AdvancedCrosshairConfig {
 
     public static final int DEFAULT_NORMAL_HIT_COLOR = 0xFFFF3333;
     public static final int DEFAULT_CRITICAL_HIT_COLOR = 0xFF0080FF;
+    public static final int DEFAULT_IDLE_COLOR = 0xFFFFFFFF;
 
     public static final float MIN_SCALE = 0.5F;
     public static final float MAX_SCALE = 5.0F;
@@ -47,6 +48,13 @@ public final class AdvancedCrosshairConfig {
 
     public boolean criticalHitEnabled = true;
     public int criticalHitColor = DEFAULT_CRITICAL_HIT_COLOR;
+
+    /**
+     * When true the idle crosshair is drawn the vanilla way, inverting whatever
+     * is behind it. When false it is drawn solid in {@link #idleColor}.
+     */
+    public boolean blendWithBackground = true;
+    public int idleColor = DEFAULT_IDLE_COLOR;
 
     /** 1.0 is the vanilla size. Always clamped to [MIN_SCALE, MAX_SCALE]. */
     public float crosshairScale = DEFAULT_SCALE;
@@ -103,6 +111,12 @@ public final class AdvancedCrosshairConfig {
             config.criticalHitColor = color(critical, "color", config.criticalHitColor);
         }
 
+        JsonObject idle = object(root, "idle");
+        if (idle != null) {
+            config.blendWithBackground = bool(idle, "blendWithBackground", config.blendWithBackground);
+            config.idleColor = color(idle, "color", config.idleColor);
+        }
+
         return config;
     }
 
@@ -122,6 +136,11 @@ public final class AdvancedCrosshairConfig {
         critical.addProperty("color", toHex(criticalHitColor));
         root.add("criticalHit", critical);
 
+        JsonObject idle = new JsonObject();
+        idle.addProperty("blendWithBackground", blendWithBackground);
+        idle.addProperty("color", toHex(idleColor));
+        root.add("idle", idle);
+
         root.addProperty("crosshairScale", crosshairScale);
         root.addProperty("showCrosshairWithDebugHud", showWithDebugHud);
 
@@ -140,6 +159,8 @@ public final class AdvancedCrosshairConfig {
         normalHitColor = DEFAULT_NORMAL_HIT_COLOR;
         criticalHitEnabled = true;
         criticalHitColor = DEFAULT_CRITICAL_HIT_COLOR;
+        blendWithBackground = true;
+        idleColor = DEFAULT_IDLE_COLOR;
         crosshairScale = DEFAULT_SCALE;
         showWithDebugHud = false;
     }
