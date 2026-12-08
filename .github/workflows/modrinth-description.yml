@@ -1,0 +1,56 @@
+# Keeps the Modrinth project page in step with description.md.
+#
+# Runs whenever description.md changes on the default branch, or by hand from
+# the Actions tab. Needs the MODRINTH_TOKEN secret, from a token that may edit
+# the project; without it the run only warns.
+name: sync modrinth description
+
+on:
+  push:
+    branches: [mc/26.2]
+    paths: [description.md]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modrinth-description
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    env:
+      MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+      PROJECT_ID: QWcIoSri # modrinth.com/mod/adv-crosshair
+      USER_AGENT: lyn1dev/AdvancedCrosshair description sync (github.com/lyn1dev/AdvancedCrosshair)
+    steps:
+      - name: check token
+        id: token
+        run: |
+          if [ -z "$MODRINTH_TOKEN" ]; then
+            echo "::warning::MODRINTH_TOKEN is not set, so the Modrinth description was not updated."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Always the default branch, so a manual run from another branch cannot
+      # put an unreleased description on the project page.
+      - name: checkout
+        if: steps.token.outputs.present == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: update project body
+        if: steps.token.outputs.present == 'true'
+        run: |
+          jq -n --rawfile body description.md '{body: $body}' > payload.json
+          curl -sS --fail-with-body -A "$USER_AGENT" -X PATCH \
+            -H "Authorization: $MODRINTH_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data @payload.json \
+            "https://api.modrinth.com/v2/project/$PROJECT_ID"
+          echo "Updated https://modrinth.com/mod/adv-crosshair from description.md." >> "$GITHUB_STEP_SUMMARY"
